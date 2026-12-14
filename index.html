@@ -3104,6 +3104,7 @@
         scratchStage = 0; scratchDone = false; st1Slots = [null, null, null, null]; giftPhase = "scratch"; tapePhase = "new";
         st2 = { words: [false,false,false,false], bad: [false,false,false,false], slots: [null,null,null,null] };
         st3 = ["", "", "", ""];
+        skipRestore = true;
         st6Slots = Array(ST6_WORD.length).fill(null);
       }
 
@@ -3913,7 +3914,11 @@
           };
         });
 
-        document.getElementById("gmToggleRiddleBtn").textContent = state.riddleOpen ? "🔒 Rätsel schließen" : "🧩 Rätsel öffnen";
+        const tgl = document.getElementById("gmToggleRiddleBtn");
+        tgl.textContent = state.riddleOpen ? "🔒 Rätsel schließen" : "🧩 Rätsel öffnen";
+        const solvedAll = state.riddleOpen && ["sarah", "maren"].every(r => state.subs[`${state.activeStation}_${r}`] === (SOLUTIONS[state.activeStation] || {}).word);
+        tgl.style.display = (solvedAll || (state.done || []).includes(6)) ? "none" : "";
+        document.getElementById("gmNextBtn").style.gridColumn = tgl.style.display === "none" ? "1 / -1" : "";
         const nb = document.getElementById("gmNextBtn");
         const finished = (state.done || []).includes(6);
         const waiting = !state.riddleOpen && !finished;   // erst Ankunft + Rätsel, dann Freigabe
@@ -3924,9 +3929,9 @@
         const clueHost = document.getElementById("gmClueArea");
         if (state.activeStation === 1) {
           const f = state.st1found || {};
-          const got = Object.keys(ST1_TREE).reduce((a, d) => a + Math.min(Number(f["d" + d]) || 0, ST1_TREE[d]), 0);
+          const got = (r) => Object.keys(ST1_TREE).reduce((a, d) => a + Math.min(Number(f[r + "_d" + d]) || 0, ST1_TREE[d]), 0);
           const lvl = Number(state.st1Tips) || 0, max = ST1_TIPS.length;
-          clueHost.innerHTML = `<div style="margin-top:10px;font-size:12px;font-weight:700;">Station 1 · gefundene Zahlen: ${got} von ${ST1_TOTAL}</div>
+          clueHost.innerHTML = `<div style="margin-top:10px;font-size:12px;font-weight:700;">Station 1 · gefundene Zahlen: ✨ ${got("sarah")}/${ST1_TOTAL} · 🍪 ${got("maren")}/${ST1_TOTAL}</div>
             <div class="tip-row"><strong>Tipps<br><span style="font-weight:600;color:#654b36;">${lvl}/${max}</span></strong>
               <span class="next">${lvl < max ? `Nächster: „${ST1_TIPS[lvl]}“` : "Alle Tipps gezeigt."}</span>
               <button type="button" class="plus" id="st1Plus" ${lvl >= max ? "disabled" : ""}>+ Tipp</button>
@@ -4036,7 +4041,9 @@
 
         const st = STATIONS[act - 1];
         titleEl.textContent = st.name;
-        descEl.textContent = state.riddleOpen ? "Löst das Rätsel und sendet eure Lösung ab." : (act === 1 ? "🎄 Begebt euch zum Tannenbaum im Wohnzimmer – dort wartet das erste Schloss." : "Folgt dem roten Weg auf der Karte bis zur Station.");
+        const solvedMe = state.riddleOpen && !!state.subs[`${act}_${role}`];
+        descEl.textContent = solvedMe ? (act === 6 ? "🎉 Geschafft! Gleich gibt der Ober-Wichtel eure Geschenke frei." : "🎉 Gelöst! Gleich gibt der Ober-Wichtel den nächsten Weg frei – behaltet die Karte im Blick.")
+          : state.riddleOpen ? "Löst das Rätsel und sendet eure Lösung ab." : (act === 1 ? "🎄 Begebt euch zum Tannenbaum im Wohnzimmer – dort wartet das erste Schloss." : "Folgt dem roten Weg auf der Karte bis zur Station.");
 
         if (!state.riddleOpen) {
           const arrived = (state.arrivals || {})[act];
@@ -4072,7 +4079,7 @@
 
         if (act === 1) {
           const found = state.st1found || {};
-          const cnt = (d) => Math.min(Number(found["d" + d]) || 0, ST1_TREE[d] || 0);
+          const cnt = (d) => Math.min(Number(found[role + "_d" + d]) || 0, ST1_TREE[d] || 0);   // jede Spielerin sammelt für sich
           const foundList = []; Object.keys(ST1_TREE).forEach(d => { for (let i = 0; i < cnt(d); i++) foundList.push(d); });
           const n = foundList.length, all = n >= ST1_TOTAL;
           const tipsHtml = ST1_TIPS.slice(0, Number(state.st1Tips) || 0).map((t, j) => `<div class="rebus-hint ${j === ST1_TIPS.length - 1 ? "final" : ""}" style="margin-bottom:6px;">${j === ST1_TIPS.length - 1 ? "💡 Lösung" : "Tipp " + (j + 1)}: ${t}</div>`).join("");
@@ -4115,8 +4122,9 @@
                   toast(ST1_TREE[d] ? `Die ${d} habt ihr schon – sucht weiter!` : `Eine ${d} hängt nicht im Baum.`);
                   return;
                 }
-                state.st1found = Object.assign({}, state.st1found, { ["d" + d]: cnt(d) + 1 });
-                commit({ ["st1found/d" + d]: cnt(d) + 1 });
+                const nv = cnt(d) + 1;
+                state.st1found = Object.assign({}, state.st1found, { [role + "_d" + d]: nv });
+                commit({ [`st1found/${role}_d${d}`]: nv });
                 if (cnt(d) + 1 > 0 && foundList.length + 1 >= ST1_TOTAL) toast("✨ Alle 5 Zahlen gefunden!");
               };
             });
@@ -4274,14 +4282,30 @@
         if (!val) { toast("Bitte zuerst ausfüllen."); return; }
         if (val !== expected) { toast("Noch nicht ganz richtig – versucht es weiter!"); return; }
         state.subs[`${stNum}_${role}`] = val;
+        modalOpen = false;   // nach richtiger Lösung zurück zur Karte – dort geht es weiter
         commit({ [`subs/${stNum}_${role}`]: val });
-        toast(`✅ ${val} gespeichert!`);
+        toast(`✅ ${val} – richtig! Zurück zur Karte.`);
       }
 
+      // Eingaben, die eine Spielerin gerade tippt, bleiben erhalten, wenn ein Update vom anderen Handy kommt
+      let skipRestore = false;
       function render() {
+        const saved = {}; let foc = null;
+        const keyOf = (i) => i.id || (i.hasAttribute("data-w2") ? "w2_" + i.getAttribute("data-w2") : "");
+        if (role === "sarah" || role === "maren") {
+          document.querySelectorAll("#modalBody input:not([readonly])").forEach(i => { const k = keyOf(i); if (k && i.value) saved[k] = i.value; });
+          const ae = document.activeElement;
+          if (ae && ae.tagName === "INPUT" && ae.closest("#modalBody")) { foc = { k: keyOf(ae), s: ae.selectionStart, e: ae.selectionEnd }; }
+        }
         renderMap();
         if (role === "gm") renderGm();
         else if (role === "sarah" || role === "maren") renderPlayer();
+        if (skipRestore) { skipRestore = false; return; }
+        document.querySelectorAll("#modalBody input:not([readonly])").forEach(i => {
+          const k = keyOf(i);
+          if (k && saved[k] && !i.value) i.value = saved[k];
+          if (foc && foc.k === k) { try { i.focus({ preventScroll: true }); i.setSelectionRange(foc.s, foc.e); } catch (e) {} }
+        });
       }
 
       // ---------- Start: Rolle aus URL / Testansicht ----------
