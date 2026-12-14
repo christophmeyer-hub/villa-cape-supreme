@@ -3042,7 +3042,7 @@
       let role = null;
       function freshState() {
         return {
-          activeStation: 0,
+          activeStation: 1,          // Spiel beginnt mit dem Weg zum Tannenbaum
           riddleOpen: false,
           done: [],
           subs: {},
@@ -3604,9 +3604,9 @@
         if (!state.arrivals[n]) { const a = { role: role, ts: Date.now() }; state.arrivals[n] = a; commit({ [`arrivals/${n}`]: a }); }
         showInfo("🔓 Schloss gefunden!", `Ihr seid an Station ${n} angekommen. Der Ober-Wichtel weiß Bescheid und öffnet gleich das Rätsel.`);
       }
-      function showInfo(title, text) {
+      function showInfo(title, text, badge) {
         revealIsStation = false;
-        document.getElementById("revealBadge").textContent = "SCHLOSS-SCAN";
+        document.getElementById("revealBadge").textContent = badge || "SCHLOSS-SCAN";
         document.getElementById("revealTitle").textContent = title;
         document.getElementById("revealText").textContent = text;
         document.getElementById("revealModal").classList.remove("hidden");
@@ -3738,6 +3738,11 @@
         modalOpen = role !== "gm" && state.riddleOpen && state.activeStation > 0;
         render();
         if (pendingLock && role !== "gm") { const n = pendingLock; pendingLock = 0; whenSynced(() => registerArrival(n)); }
+        else if (role !== "gm") whenSynced(() => {
+          const a = state.activeStation || 1;
+          if (a === 1 && !state.riddleOpen && !(state.arrivals || {})[1] && !(state.done || []).length)
+            showInfo("🎄 Auf zum Tannenbaum!", "Geht ins Wohnzimmer zum Weihnachtsbaum. Dort wartet das erste Schloss – scannt es mit „📷 Schloss scannen“, dann geht es los.", "EURE MISSION BEGINNT");
+        });
       };
 
       window.showRoleMenu = function() {
@@ -3880,8 +3885,9 @@
         document.getElementById("gmToggleRiddleBtn").textContent = state.riddleOpen ? "🔒 Rätsel schließen" : "🧩 Rätsel öffnen";
         const nb = document.getElementById("gmNextBtn");
         const finished = (state.done || []).includes(6);
-        nb.textContent = state.activeStation === 6 ? (finished ? "🎁 Geschenke sind frei" : "🎁 Freigeben & Geschenke") : "✅ Freigeben & weiter";
-        nb.disabled = state.activeStation === 6 && finished;
+        const waiting = !state.riddleOpen && !finished;   // erst Ankunft + Rätsel, dann Freigabe
+        nb.textContent = waiting ? "⏳ Wartet auf Rätsel" : (state.activeStation === 6 ? (finished ? "🎁 Geschenke sind frei" : "🎁 Freigeben & Geschenke") : "✅ Freigeben & weiter");
+        nb.disabled = waiting || (state.activeStation === 6 && finished);
         nb.style.opacity = nb.disabled ? "0.6" : "1";
 
         const clueHost = document.getElementById("gmClueArea");
@@ -3970,7 +3976,7 @@
 
         const st = STATIONS[act - 1];
         titleEl.textContent = st.name;
-        descEl.textContent = state.riddleOpen ? "Löst das Rätsel und sendet eure Lösung ab." : (act === 1 ? "Geht ins Wohnzimmer zum Weihnachtsbaum – dort beginnt eure Suche." : "Folgt dem roten Weg auf der Karte bis zur Station.");
+        descEl.textContent = state.riddleOpen ? "Löst das Rätsel und sendet eure Lösung ab." : (act === 1 ? "🎄 Begebt euch zum Tannenbaum im Wohnzimmer – dort wartet das erste Schloss." : "Folgt dem roten Weg auf der Karte bis zur Station.");
 
         if (!state.riddleOpen) {
           const arrived = (state.arrivals || {})[act];
