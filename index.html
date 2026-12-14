@@ -353,6 +353,8 @@
     .arr-box.wait button { background: #b39154; }
     @keyframes arrPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(47,133,90,.0); } 50% { box-shadow: 0 0 0 8px rgba(47,133,90,.25); } }
     .scan-test { display: block; width: 100%; margin-top: 8px; background: none; border: 1.5px dashed #8a6a4a; color: #8a6a4a; border-radius: 11px; padding: 8px; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+    .net-dot { font-size: 11px; color: #6fd08c; margin-left: 6px; }
+    .net-dot.off { color: #ff8a80; font-weight: 700; }
     .tip-row { display: grid; grid-template-columns: 62px 1fr auto auto; gap: 6px; align-items: center; background: #fffdf7; border: 1px solid #cbb07d; border-radius: 10px; padding: 7px 8px; margin-top: 6px; font-size: 12px; }
     .tip-row .next { color: #654b36; font-size: 11.5px; line-height: 1.3; }
     .tip-row button { border: 1.5px solid #9f7938; background: #fff; border-radius: 9px; padding: 6px 9px; font-size: 12px; font-weight: 800; cursor: pointer; color: #2b1d12; }
@@ -417,7 +419,7 @@
   <header class="topbar">
     <div>
       <h1>🎄 Villa Cape Supreme</h1>
-      <div class="topbar-sub" id="subHeader">Rolle wählen</div>
+      <div class="topbar-sub"><span id="subHeader">Rolle wählen</span> <span id="netDot" class="net-dot hidden">●</span></div>
     </div>
     <button type="button" id="backRoleBtn" class="pill-btn hidden" onclick="window.showRoleMenu()">Rolle wechseln</button>
   </header>
@@ -3056,27 +3058,111 @@
         st6Slots = Array(ST6_WORD.length).fill(null);
       }
 
-      function commit() {
+      // ---------- Online-Spielstand (Firebase Realtime Database, REST + Live-Stream) ----------
+      const FB_DB = "https://villa-cape-supreme-default-rtdb.firebaseio.com";
+      const GAME_ID = "xmas2026-vtormi346k7f";
+      const FB_URL = FB_DB + "/games/" + GAME_ID + ".json";
+      const ONLINE = (() => {
+        try { const q = new URLSearchParams(location.search); return !IN_FRAME && /^https?:$/.test(location.protocol) && !q.get("offline") && !q.get("test"); } catch (e) { return false; }
+      })();
+      // Felder, die nur die Spielleitung schreibt (Spielerinnen schreiben nur subs/… und arrivals/…)
+      const GM_FIELDS = ["activeStation", "riddleOpen", "done", "st4Hints", "st5Hints", "st6Tips", "xmas", "resetId"];
+
+      function setNet(ok) {
+        const d = document.getElementById("netDot");
+        if (!d) return;
+        d.classList.remove("hidden");
+        d.classList.toggle("off", !ok);
+        d.textContent = ok ? "● online" : "● keine Verbindung";
+      }
+
+      function fbWrite(method, body) {
+        return fetch(FB_URL, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+          .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); setNet(true); })
+          .catch(() => { setNet(false); toast("⚠️ Keine Verbindung – bitte gleich nochmal versuchen."); });
+      }
+
+      // patch: nur diese Pfade schreiben (Spielerinnen). full: ganzen Spielstand ersetzen (Reset).
+      function commit(patch, full) {
         state.ts = Date.now();
         const msg = { type: "vcs-state", state: state };
         if (IN_FRAME) {
           window.parent.postMessage(msg, "*");
         } else {
           try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
-          if (bc) { try { bc.postMessage(msg); } catch (e) {} }
+          if (!ONLINE && bc) { try { bc.postMessage(msg); } catch (e) {} }
+          if (ONLINE) {
+            if (full) fbWrite("PUT", state);
+            else if (patch) fbWrite("PATCH", Object.assign({}, patch, { ts: state.ts }));
+            else { const o = { ts: state.ts }; GM_FIELDS.forEach(k => { o[k] = state[k] === undefined ? null : state[k]; }); fbWrite("PATCH", o); }
+          }
         }
         render();
       }
 
-      function receive(incoming) {
-        if (!incoming || (incoming.ts || 0) <= (state.ts || 0)) return;
+      function normalize(d) {
+        const base = freshState();
+        const out = Object.assign({}, base, d || {});
+        out.resetId = (d && d.resetId) || "none";
+        out.ts = (d && d.ts) || 1;
+        if (!Array.isArray(out.done)) out.done = out.done ? Object.values(out.done) : [];
+        ["st4Hints", "st5Hints"].forEach(k => { if (!Array.isArray(out[k])) out[k] = base[k].map((v, i) => (out[k] && out[k][i] != null) ? out[k][i] : v); });
+        if (!out.subs) out.subs = {};
+        if (!out.arrivals) out.arrivals = {};
+        return out;
+      }
+
+      let fbData = null, fbFirst = true, afterSync = [];
+      // erst ausführen, wenn der Online-Spielstand einmal geladen ist
+      function whenSynced(fn) {
+        if (!ONLINE || !fbFirst) { fn(); return; }
+        afterSync.push(fn);
+        setTimeout(() => { if (fbFirst) toast("⚠️ Keine Verbindung zum Spielstand – WLAN prüfen."); }, 8000);
+      }
+      function fbApply(path, data, merge) {
+        const parts = path.split("/").filter(Boolean);
+        if (!parts.length) {
+          if (merge && fbData && data) Object.assign(fbData, data); else fbData = data;
+          return;
+        }
+        if (!fbData || typeof fbData !== "object") fbData = {};
+        let o = fbData;
+        for (let i = 0; i < parts.length - 1; i++) { if (!o[parts[i]] || typeof o[parts[i]] !== "object") o[parts[i]] = {}; o = o[parts[i]]; }
+        const last = parts[parts.length - 1];
+        if (merge && data && typeof data === "object" && o[last] && typeof o[last] === "object") Object.assign(o[last], data);
+        else if (data === null) delete o[last]; else o[last] = data;
+      }
+      function startOnline() {
+        let es;
+        try { es = new EventSource(FB_URL); } catch (e) { setNet(false); return; }
+        const handle = (merge) => (e) => {
+          try {
+            const m = JSON.parse(e.data);
+            const base = (m.path || "/").replace(/\/$/, "");
+            if (merge && m.data && typeof m.data === "object") Object.keys(m.data).forEach(k => fbApply(base + "/" + k, m.data[k], false));
+            else fbApply(m.path || "/", m.data, false);
+            setNet(true);
+            if (fbData) receive(normalize(JSON.parse(JSON.stringify(fbData))), { force: true, silent: fbFirst });
+            if (fbFirst) { fbFirst = false; const q = afterSync.splice(0); q.forEach(f => { try { f(); } catch (_) {} }); }
+          } catch (_) {}
+        };
+        es.addEventListener("put", handle(false));
+        es.addEventListener("patch", handle(true));
+        es.onerror = () => setNet(false);
+        es.onopen = () => setNet(true);
+      }
+
+      function receive(incoming, opts) {
+        opts = opts || {};
+        if (!incoming) return;
+        if (!opts.force && (incoming.ts || 0) <= (state.ts || 0)) return;
         const prevAct = state.activeStation;
         const prevOpen = state.riddleOpen;
         const prevDone = (state.done || []).slice();
         const prevXmas = state.xmas || 0;
         const prevArrivals = JSON.parse(JSON.stringify(state.arrivals || {}));
-        const hadState = (state.ts || 0) > 0;
-        if (incoming.resetId !== state.resetId) resetLocalPuzzles();
+        const hadState = !opts.silent && (state.ts || 0) > 0;
+        if (incoming.resetId !== state.resetId && !(opts.silent && state.resetId === "none")) resetLocalPuzzles();
         state = incoming;
         if (role === "gm" && hadState) {
           const a = (state.arrivals || {})[state.activeStation];
@@ -3104,11 +3190,12 @@
       window.addEventListener("message", (e) => {
         if (e.data && e.data.type === "vcs-state") receive(e.data.state);
       });
-      if (bc) bc.onmessage = (e) => { if (e.data && e.data.type === "vcs-state") receive(e.data.state); };
-      window.addEventListener("storage", (e) => {
+      if (bc && !ONLINE) bc.onmessage = (e) => { if (e.data && e.data.type === "vcs-state") receive(e.data.state); };
+      if (!ONLINE) window.addEventListener("storage", (e) => {
         if (e.key === STORE_KEY && e.newValue) { try { receive(JSON.parse(e.newValue)); } catch (_) {} }
       });
 
+      if (ONLINE) startOnline();
       if (IN_FRAME) {
         window.parent.postMessage({ type: "vcs-hello" }, "*");
       } else {
@@ -3495,7 +3582,7 @@
         if (n > act) { showInfo("😉 Ihr seid zu schnell!", `Dieses Schloss gehört zu Station ${n}. Folgt zuerst dem Weg auf der Karte zu Station ${act}.`); return; }
         if (state.riddleOpen) { modalOpen = true; render(); return; }
         state.arrivals = state.arrivals || {};
-        if (!state.arrivals[n]) { state.arrivals[n] = { role: role, ts: Date.now() }; commit(); }
+        if (!state.arrivals[n]) { const a = { role: role, ts: Date.now() }; state.arrivals[n] = a; commit({ [`arrivals/${n}`]: a }); }
         showInfo("🔓 Schloss gefunden!", `Ihr seid an Station ${n} angekommen. Der Ober-Wichtel weiß Bescheid und öffnet gleich das Rätsel.`);
       }
       function showInfo(title, text) {
@@ -3567,7 +3654,7 @@
         document.getElementById("resetStateBtn").classList.toggle("hidden", role !== "gm");
         modalOpen = role !== "gm" && state.riddleOpen && state.activeStation > 0;
         render();
-        if (pendingLock && role !== "gm") { const n = pendingLock; pendingLock = 0; registerArrival(n); }
+        if (pendingLock && role !== "gm") { const n = pendingLock; pendingLock = 0; whenSynced(() => registerArrival(n)); }
       };
 
       window.showRoleMenu = function() {
@@ -3589,6 +3676,7 @@
 
       window.nextStep = function() {
         if (!state.activeStation) { state.activeStation = 1; state.riddleOpen = false; commit(); return; }
+        if (!Array.isArray(state.done)) state.done = [];
         if (!state.done.includes(state.activeStation)) state.done.push(state.activeStation);
         if (state.activeStation < 6) { state.activeStation += 1; state.riddleOpen = false; }
         else { state.riddleOpen = true; }
@@ -3599,7 +3687,7 @@
         if (!confirm("Spielstand wirklich auf Anfang zurücksetzen?")) return;
         state = freshState();
         resetLocalPuzzles();
-        commit();
+        commit(null, true);
         toast("Spielstand zurückgesetzt.");
       };
 
@@ -3691,7 +3779,7 @@
         const grid = document.getElementById("gmStationGrid");
         grid.innerHTML = STATIONS.map(s => {
           const isAct = state.activeStation === s.id;
-          const isDone = state.done.includes(s.id);
+          const isDone = (state.done || []).includes(s.id);
           const cls = isAct ? "st-btn active" : (isDone ? "st-btn done" : "st-btn");
           const lbl = s.id === 1 ? "Start 1" : `Pfad ${s.id - 1}→${s.id}`;
           return `<button type="button" class="${cls}" data-st="${s.id}">${lbl}</button>`;
@@ -3987,7 +4075,7 @@
         if (!val) { toast("Bitte zuerst ausfüllen."); return; }
         if (val !== expected) { toast("Noch nicht ganz richtig – versucht es weiter!"); return; }
         state.subs[`${stNum}_${role}`] = val;
-        commit();
+        commit({ [`subs/${stNum}_${role}`]: val });
         toast(`✅ ${val} gespeichert!`);
       }
 
@@ -4043,7 +4131,7 @@
         if (lockN >= 1 && lockN <= 6) {
           try { history.replaceState(null, "", location.pathname); } catch (e) {}
           let last = null; try { last = localStorage.getItem(ROLE_KEY); } catch (e) {}
-          if (last === "sarah" || last === "maren") { window.chooseRole(last); registerArrival(lockN); }
+          if (last === "sarah" || last === "maren") { window.chooseRole(last); whenSynced(() => registerArrival(lockN)); }
           else { pendingLock = lockN; toast("Bitte zuerst eure Rolle wählen 🙂"); }
         }
       }
