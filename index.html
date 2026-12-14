@@ -2972,7 +2972,7 @@
         3: { word: "721K", note: "Wichern (7) · „Pfeffer“ = fremde Gewürze (2) · Nikolaus-Legende (1) · Falk (K)" },
         4: { word: "KERZENSCHEIN", note: "KREUZUNG → KERZ · RENTIER → EN · SCHNEEFLOCKE → SCHE · PINSEL → IN" },
         5: { word: "WICHTELSPUR", note: "Jede Zahl minus 2 = Buchstabe im Alphabet" },
-        6: { word: "BESCHERUNG", note: "Buchstaben-Puzzle · 10 Buchstaben" }
+        6: { word: "BESCHERUNG", note: "Buchstaben-Puzzle · danach Truhen-Zahlenschloss 4626 (Code aus Station 1)" }
       };
 
       // ---------- Geschenke nach dem Finale ----------
@@ -3047,6 +3047,7 @@
       ];
 
       const ST6_WORD = "BESCHERUNG";
+      const ST6_LOCK_HINT = "BESCHERUNG – richtig! Aber Moment … das Schloss an der Truhe will gar keine Buchstaben, es hat nur Zahlen. Erinnert ihr euch an einen Zahlencode, den ihr unterwegs schon herausgefunden habt? Dann probiert es doch mal damit!";
       const ST6_MIX = ["R", "E", "N", "S", "G", "H", "U", "B", "C", "E"];
       // Reihenfolge, in der der Ober-Wichtel Buchstaben verrät (Position im Wort, 1-basiert)
       const ST6_TIP_ORDER = [6, 1, 9, 3, 8, 2, 5, 10, 4, 7];
@@ -4042,7 +4043,7 @@
         const st = STATIONS[act - 1];
         titleEl.textContent = st.name;
         const solvedMe = state.riddleOpen && !!state.subs[`${act}_${role}`];
-        descEl.textContent = solvedMe ? (act === 6 ? "🎉 Geschafft! Gleich gibt der Ober-Wichtel eure Geschenke frei." : "🎉 Gelöst! Gleich gibt der Ober-Wichtel den nächsten Weg frei – behaltet die Karte im Blick.")
+        descEl.textContent = solvedMe ? (act === 6 ? "🔒 Das Schloss an der Truhe hat nur Zahlen – erinnert ihr euch an einen Zahlencode von unterwegs? Probiert ihn aus!" : "🎉 Gelöst! Gleich gibt der Ober-Wichtel den nächsten Weg frei – behaltet die Karte im Blick.")
           : state.riddleOpen ? "Löst das Rätsel und sendet eure Lösung ab." : (act === 1 ? "🎄 Begebt euch zum Tannenbaum im Wohnzimmer – dort wartet das erste Schloss." : "Folgt dem roten Weg auf der Karte bis zur Station.");
 
         if (!state.riddleOpen) {
@@ -4253,7 +4254,7 @@
               <p style="font-size:12px;color:#654b36;text-align:center;margin:6px 0 0;">Vertippt? Auf einen Buchstaben oben tippen, dann ist er wieder frei.</p>
             </div>
             <button type="button" id="send6" class="btn-main">Finale-Lösung senden</button>
-            ${sent === ST6_WORD ? `<p style="text-align:center;color:#1d5c34;font-weight:700;margin-top:10px;">✅ ${ST6_WORD} gesendet – gleich gibt der Ober-Wichtel euer Geschenk frei! 🎁</p>` : ""}
+            ${sent === ST6_WORD ? `<p style="text-align:center;color:#1d5c34;font-weight:700;margin-top:10px;">✅ ${ST6_WORD} gesendet – jetzt noch das Zahlenschloss an der Truhe! 🔒</p>` : ""}
           `;
           host.querySelectorAll("[data-t6]").forEach(b => {
             b.onclick = () => {
@@ -4285,6 +4286,7 @@
         modalOpen = false;   // nach richtiger Lösung zurück zur Karte – dort geht es weiter
         commit({ [`subs/${stNum}_${role}`]: val });
         toast(`✅ ${val} – richtig! Zurück zur Karte.`);
+        if (stNum === 6) setTimeout(() => showInfo("🔒 Fast geschafft!", ST6_LOCK_HINT, "DAS LETZTE SCHLOSS"), 600);
       }
 
       // Eingaben, die eine Spielerin gerade tippt, bleiben erhalten, wenn ein Update vom anderen Handy kommt
