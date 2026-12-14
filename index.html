@@ -3871,9 +3871,9 @@
         grid.querySelectorAll("button").forEach(btn => {
           btn.onclick = () => {
             state.activeStation = Number(btn.getAttribute("data-st"));
-            state.riddleOpen = true;
+            state.riddleOpen = false;   // wie im echten Ablauf: erst Schloss scannen, dann startet der Ober-Wichtel das Rätsel
             commit();
-            toast(`Station ${state.activeStation} aktiv.`);
+            toast(`🧭 Weg zu Station ${state.activeStation} frei – wartet auf den Schloss-Scan.`);
           };
         });
 
